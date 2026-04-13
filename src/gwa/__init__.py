@@ -7,7 +7,7 @@ def main() -> None:
     """Main entry point for the GWA CLI."""
     # todo: Add the TUI
 
-    # todo: Create a way to choose between CLI and TUI (maybe a command line argument?) 
+    # todo: Create a way to choose between CLI and TUI (maybe a command line argument?)
     # todo: I mean, called as 'gwa' will call the cli
     # todo: But if it is called as 'gwa tui', it should call the TUI
 

@@ -1,6 +1,6 @@
 [project]
 name = "gwa"
-version = "0.0.7"
+version = "0.0.8"
 requires-python = ">=3.10"
 description = "A command-line scaffolder for General Web App (GWA) projects."
 authors = [
@@ -52,7 +52,12 @@ python-source = "src"
 
 
 [tool.uv]
-cache-keys = [{ file = "pyproject.toml" }, { file = "src/**/*.rs" }, { file = "Cargo.toml" }, { file = "Cargo.lock" }]
+cache-keys = [
+    { file = "pyproject.toml" }, 
+    { file = "src/**/*.rs" }, 
+    { file = "Cargo.toml" }, 
+    { file = "Cargo.lock" }
+]
 
 [tool.uv.build-backend]
 source-exclude = [
