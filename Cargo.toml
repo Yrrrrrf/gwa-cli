@@ -53,17 +53,17 @@ crate-type = [
 ]
 
 [dependencies]
-cargo-generate = "0.23.5"
-clap = "4.5.51"
+cargo-generate = "0.23.14"
+clap = "4.6.6"
 dev_utils = "0.1.4"
-fs_extra = "1.3"
-git2 = "0.20.2"
-inquire = "0.9.1"
-tempfile = "3.19.1"
-thiserror = "2.0.17"
+fs_extra = "1.3.0"
+git2 = "0.21.0"
+inquire = "0.9.4"
+tempfile = "3.27.0"
+thiserror = "2.0.20"
 # "extension-module" tells pyo3 we want to build an extension module (skips linking against libpython.so)
 # "abi3-py39" tells pyo3 (and maturin) to build using the stable ABI with minimum Python version 3.9
-pyo3 = { version = "0.27.1", features = ["extension-module", "abi3-py310"] }
+pyo3 = { version = "0.29.2", features = ["extension-module", "abi3-py310"] }
 
 [dev-dependencies]
-criterion = "0.7.0" # Example: for adding benchmarks later
+criterion = "0.8.2" # Example: for adding benchmarks later
