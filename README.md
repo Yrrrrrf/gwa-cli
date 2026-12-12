@@ -91,6 +91,10 @@ Here are the details for the `create` command:
 gwa create [OPTIONS] [NAME]
 ```
 
+## Package an existing web client
+
+Install the companion executable from this checkout with `cargo install --locked --path src/gwa-native`. From the web client directory, run `gwa native list` or `gwa native build svelte --target desktop`. The [native packager guide](src/gwa-native/README.md) covers Android, iOS, and platform toolchains.
+
 ## 📄 License
 
 This project is licensed under the MIT License. See the [LICENSE](LICENSE) file for details.

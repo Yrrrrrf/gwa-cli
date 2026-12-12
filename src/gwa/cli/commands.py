@@ -1,3 +1,4 @@
+import subprocess
 from pathlib import Path
 from typing import Optional
 
@@ -11,6 +12,26 @@ from gwa.cli import console
 def register_commands(app: typer.Typer):
     """Register all commands with the Typer app."""
     app.command()(create)
+    app.command(
+        context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
+        add_help_option=False,
+    )(native)
+
+
+def native(ctx: typer.Context) -> None:
+    """Build and run desktop or mobile versions with gwa-native."""
+    try:
+        result = subprocess.run(["gwa-native", *ctx.args], check=False)
+    except FileNotFoundError:
+        console.print(
+            "Install the gwa-native crate with cargo install --locked "
+            "--path <path-to-gwa-native>."
+        )
+        raise typer.Exit(1) from None
+    except KeyboardInterrupt:
+        raise typer.Exit(130) from None
+    status = result.returncode
+    raise typer.Exit(status if status >= 0 else 128 - status)
 
 
 def create(

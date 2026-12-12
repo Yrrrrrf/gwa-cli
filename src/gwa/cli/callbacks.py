@@ -28,6 +28,7 @@ define_version_globals()
 
 
 def version(
+    ctx: typer.Context,
     version: Optional[bool] = typer.Option(
         None,
         "--version",
@@ -36,6 +37,9 @@ def version(
         is_eager=True,
     ),
 ):
+    if ctx.invoked_subcommand is not None and not version:
+        return
+
     from rich.console import Console
     from rich.table import Table
 
