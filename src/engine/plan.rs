@@ -257,10 +257,11 @@ mod tests {
             deno_package_name: "@test/my-app".to_string(),
         };
 
-        assert!(plan.actions.contains(&Action::ApplyTemplate {
-            path: PathBuf::from("README.md"),
-            context: expected_context.clone(),
-        }));
+        assert!(plan.actions.iter().any(|action| matches!(
+            action,
+            Action::CreateFile { path, context, .. }
+                if path.as_os_str() == "README.md" && context == &expected_context
+        )));
     }
 
     #[test]
@@ -324,7 +325,7 @@ mod tests {
     }
 
     #[test]
-    fn test_plan_generation_with_rename_action() {
+    fn test_generated_readme_uses_project_name() {
         // Arrange: Create a sample config
         let config = ProjectConfig {
             project_name: "my-shiny-new-app".to_string(),
@@ -333,13 +334,10 @@ mod tests {
             ..Default::default()
         };
 
-        // Act: Build the plan
         let plan = build_plan(&config).unwrap();
-
-        // Assert: Check for the rename action
-        assert!(plan.actions.contains(&Action::Rename {
-            from: PathBuf::from("client"),
-            to: PathBuf::from("my-shiny-new-app"),
-        }));
+        let directory = tempfile::tempdir().unwrap();
+        crate::engine::transform::execute(&plan, directory.path()).unwrap();
+        let readme = std::fs::read_to_string(directory.path().join("README.md")).unwrap();
+        assert!(readme.starts_with("# my-shiny-new-app\n"));
     }
 }

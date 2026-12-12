@@ -16,4 +16,6 @@ temp/
 
 # lock files
 **/**.lock
+!/Cargo.lock
+!/uv.lock
 
