@@ -34,15 +34,13 @@ This tool handles all the heavy lifting, so you can go from an empty directory t
 
 ### Prerequisites
 
-You must have [Rust and Cargo](https://www.rust-lang.org/tools/install) installed on your system to build and install `gwa-cli`.
+Building the CLI from source requires Python 3.10 or newer and Rust with Cargo.
 
 ### Installation
 
-You can install the `gwa` binary directly from this source repository using `cargo`.
-
-This command will build the project in release mode and place the `gwa` executable in your Cargo binary path (`~/.cargo/bin/`), making it available system-wide.
+Install from the CLI checkout using `uv`.
 ```sh
-cargo install gwa
+uv tool install .
 ```
 
 **Verify the installation:**
@@ -94,6 +92,10 @@ gwa create [OPTIONS] [NAME]
 ## Package an existing web client
 
 Install the companion executable from this checkout with `cargo install --locked --path src/gwa-native`. From the web client directory, run `gwa native list` or `gwa native build svelte --target desktop`. The [native packager guide](src/gwa-native/README.md) covers Android, iOS, and platform toolchains.
+
+## Add a web app
+
+Run `gwa new-app notes` from the GWA web client, or supply `--project-dir /path/to/client`. The command copies `src/apps/svelte` into `src/apps/notes` and initializes the app with Deno. Use `--description` to set its manifest description, `--host` to choose a deployment subdomain label, or `--local` to leave it out of `src/deploy.toml`.
 
 ## 📄 License
 

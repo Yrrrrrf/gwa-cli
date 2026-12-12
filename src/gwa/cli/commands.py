@@ -7,11 +7,13 @@ import typer
 from gwa import _core
 
 from gwa.cli import console
+from gwa.cli.new_app import new_app
 
 
 def register_commands(app: typer.Typer):
     """Register all commands with the Typer app."""
     app.command()(create)
+    app.command("new-app")(new_app)
     app.command(
         context_settings={"allow_extra_args": True, "ignore_unknown_options": True},
         add_help_option=False,
