@@ -1,7 +1,5 @@
 #![allow(dead_code)]
 
-// src/config.rs
-
 #[derive(Debug, Clone, PartialEq)]
 pub enum GwaComponent {
     Server,
@@ -11,8 +9,10 @@ pub enum GwaComponent {
 impl std::fmt::Display for GwaComponent {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            GwaComponent::Server => write!(f, "Backend Server (PostgreSQL + FastAPI)"),
-            GwaComponent::Frontend => write!(f, "Frontend Application (SvelteKit + Deno + Tauri)"),
+            GwaComponent::Server => write!(f, "Backend Server (Rust Engine + SurrealDB)"),
+            GwaComponent::Frontend => {
+                write!(f, "Frontend Application (SvelteKit / React / Vue + Deno + Tauri)")
+            }
         }
     }
 }

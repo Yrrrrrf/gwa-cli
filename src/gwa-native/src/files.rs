@@ -108,7 +108,7 @@ pub fn prepare_frontend(app: &App, build: Option<impl FnOnce() -> Result<()>>) -
         build()?;
     }
     app.verify_dist()?;
-    copy_tree(&app.dist, &app.frontend)
+    copy_tree(app.frontend_dist(), &app.frontend)
 }
 
 /// One release output per platform, published as build/<app>/<version>/<app>.<extension>
@@ -122,11 +122,13 @@ pub enum Kind {
     Deb,
     Rpm,
     Android,
+    AndroidReleaseUnsigned,
+    AndroidRelease,
     Ios,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 10] = [
         Kind::Spa,
         Kind::Windows,
         Kind::Macos,
@@ -134,6 +136,8 @@ impl Kind {
         Kind::Deb,
         Kind::Rpm,
         Kind::Android,
+        Kind::AndroidReleaseUnsigned,
+        Kind::AndroidRelease,
         Kind::Ios,
     ];
 
@@ -156,6 +160,8 @@ impl Kind {
             Kind::Deb => ("Debian", "deb", Some("deb")),
             Kind::Rpm => ("Fedora", "rpm", Some("rpm")),
             Kind::Android => ("Android", "apk", None),
+            Kind::AndroidReleaseUnsigned => ("Android (unsigned)", "apk", None),
+            Kind::AndroidRelease => ("Android (release)", "apk", None),
             Kind::Ios => ("iOS", "ipa", None),
         }
     }

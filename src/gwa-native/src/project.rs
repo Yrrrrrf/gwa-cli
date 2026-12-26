@@ -52,14 +52,23 @@ struct Identity {
     product_name: String,
 }
 
+#[derive(Debug, Clone)]
+pub struct ProductDeploy {
+    pub host: String,
+    pub domain: String,
+}
+
 #[derive(Debug)]
 pub struct App {
     pub root: PathBuf,
     pub workspace: PathBuf,
     pub slug: String,
+    pub product_host: String,
+    pub deploy: Option<ProductDeploy>,
     pub entry: Entry,
     pub directory: PathBuf,
     pub dist: PathBuf,
+    pub webview_dist: PathBuf,
     pub output: PathBuf,
     pub project: PathBuf,
     pub host: PathBuf,
@@ -101,7 +110,7 @@ fn is_workspace(path: &Path) -> bool {
 
 fn workspace(root: &Path) -> PathBuf {
     let source = root.join("src");
-    if source.join("deploy.toml").is_file() && is_workspace(&source) {
+    if is_workspace(&source) {
         source
     } else {
         root.to_path_buf()
@@ -143,101 +152,166 @@ fn relative_to(base: &Path, value: &Path, label: &str) -> Result<PathBuf> {
     Ok(base.join(value))
 }
 
-fn default_product_name(slug: &str) -> String {
-    let mut title = String::from("GWA");
-    for part in slug.split('-') {
+fn title_words(raw: &str) -> String {
+    let mut out = String::new();
+    for part in raw.split('-') {
         let mut chars = part.chars();
         if let Some(first) = chars.next() {
-            title.push(' ');
-            title.extend(first.to_uppercase());
-            title.push_str(chars.as_str());
+            if !out.is_empty() {
+                out.push(' ');
+            }
+            out.extend(first.to_uppercase());
+            out.push_str(chars.as_str());
         }
     }
-    title
+    out
+}
+
+fn default_product_name(host: &str, slug: &str) -> String {
+    let prefix = if host == "gwa" {
+        String::from("GWA")
+    } else {
+        title_words(host)
+    };
+    let app_title = title_words(slug);
+    if app_title.is_empty() {
+        prefix
+    } else {
+        format!("{prefix} {app_title}")
+    }
+}
+
+/// The shared manifest (`host`, `domain`) at or up to two folders above the client. The client's
+/// own `deploy.toml` only lists its apps, so a file without a host is not the one.
+pub fn load_product_deploy(root: &Path) -> Result<Option<ProductDeploy>> {
+    for path in root.ancestors().take(3).map(|dir| dir.join("deploy.toml")) {
+        if !path.is_file() {
+            continue;
+        }
+        let text =
+            fs::read_to_string(&path).with_context(|| format!("Reading {}", path.display()))?;
+        let doc: DocumentMut = text
+            .parse()
+            .with_context(|| format!("Parsing {}", path.display()))?;
+        let field = |key: &str| doc.get(key).and_then(|v| v.as_str()).map(str::to_owned);
+        if let (Some(host), Some(domain)) = (field("host"), field("domain")) {
+            let valid = valid_slug(&host) && domain.contains('.');
+            return Ok(valid.then_some(ProductDeploy { host, domain }));
+        }
+    }
+    Ok(None)
+}
+
+fn default_identifier(deploy: Option<&ProductDeploy>, slug: &str) -> String {
+    let app_segment = slug.replace('-', ".app");
+    if let Some(d) = deploy {
+        let rev_domain = d
+            .domain
+            .split('.')
+            .rev()
+            .map(|part| part.replace('-', "_"))
+            .collect::<Vec<_>>()
+            .join(".");
+        let host_segment = d.host.replace('-', "_");
+        format!("{rev_domain}.{host_segment}.{app_segment}")
+    } else {
+        format!("dev.yrrrrrf.gwa.{app_segment}")
+    }
 }
 
 pub fn registry(root: &Path) -> Result<BTreeMap<String, (PathBuf, Entry)>> {
-    let apps = workspace(root).join("apps");
-    let real_apps = dunce::canonicalize(&apps)?;
+    let ws = workspace(root);
+    let deploy = load_product_deploy(root)?;
+    let product_host = deploy
+        .as_ref()
+        .map_or("gwa", |d| d.host.as_str());
+    let mut scan_roots = vec![ws.join("apps")];
+    let drafts = ws.join("drafts");
+    if drafts.is_dir() {
+        scan_roots.push(drafts);
+    }
     let mut entries = BTreeMap::new();
     let mut identifiers = BTreeSet::new();
-    for folder in fs::read_dir(&apps)? {
-        let folder = folder?;
-        let Some(name) = folder.file_name().into_string().ok() else {
-            continue;
-        };
-        let path = folder.path();
-        let manifest = path.join("deno.json");
-        if !path.is_dir() || !manifest.is_file() {
-            continue;
-        }
-        let metadata: Metadata = read_json(&manifest)?;
-        let raw = metadata.native.unwrap_or_default();
-        let slug = metadata
-            .name
-            .as_deref()
-            .and_then(|name| name.rsplit('/').next())
-            .map_or_else(|| name.clone(), str::to_owned);
-        ensure!(valid_slug(&slug), "Invalid native app name {slug}");
-        ensure!(
-            raw.product_name
-                .as_ref()
-                .is_none_or(|name| !name.trim().is_empty()),
-            "{slug}.productName must be a nonempty string"
-        );
-        let entry = Entry {
-            identifier: raw
-                .identifier
-                .unwrap_or_else(|| format!("dev.yrrrrrf.gwa.{}", slug.replace('-', ".app"))),
-            product_name: Some(
+    for apps in scan_roots {
+        let real_apps = dunce::canonicalize(&apps)?;
+        for folder in fs::read_dir(&apps)? {
+            let folder = folder?;
+            let Some(name) = folder.file_name().into_string().ok() else {
+                continue;
+            };
+            let path = folder.path();
+            let manifest = path.join("deno.json");
+            if !path.is_dir() || !manifest.is_file() {
+                continue;
+            }
+            let metadata: Metadata = read_json(&manifest)?;
+            let raw = metadata.native.unwrap_or_default();
+            let slug = metadata
+                .name
+                .as_deref()
+                .and_then(|name| name.rsplit('/').next())
+                .map_or_else(|| name.clone(), str::to_owned);
+            ensure!(valid_slug(&slug), "Invalid native app name {slug}");
+            ensure!(
                 raw.product_name
-                    .unwrap_or_else(|| default_product_name(&slug)),
-            ),
-            icon: raw.icon,
-            port: raw.port,
-            tauri: raw.tauri,
-        };
-        ensure!(
-            valid_identifier(&entry.identifier),
-            "{slug}.identifier must be a lowercase reverse-domain identifier"
-        );
-        ensure!(
-            identifiers.insert(entry.identifier.clone()),
-            "Duplicate native identifier: {}",
-            entry.identifier
-        );
-        ensure!(
-            entry.port.is_none_or(|port| (1024..=65534).contains(&port)),
-            "{slug}.port must be between 1024 and 65534"
-        );
-        if let Some(overrides) = &entry.tauri {
-            let overrides = overrides
-                .as_object()
-                .context("tauri overrides must be an object")?;
-            for (key, value) in overrides {
+                    .as_ref()
+                    .is_none_or(|name| !name.trim().is_empty()),
+                "{slug}.productName must be a nonempty string"
+            );
+            let entry = Entry {
+                identifier: raw
+                    .identifier
+                    .unwrap_or_else(|| default_identifier(deploy.as_ref(), &slug)),
+                product_name: Some(
+                    raw.product_name
+                        .unwrap_or_else(|| default_product_name(product_host, &slug)),
+                ),
+                icon: raw.icon,
+                port: raw.port,
+                tauri: raw.tauri,
+            };
+            ensure!(
+                valid_identifier(&entry.identifier),
+                "{slug}.identifier must be a lowercase reverse-domain identifier"
+            );
+            ensure!(
+                identifiers.insert(entry.identifier.clone()),
+                "Duplicate native identifier: {}",
+                entry.identifier
+            );
+            ensure!(
+                entry.port.is_none_or(|port| (1024..=65534).contains(&port)),
+                "{slug}.port must be between 1024 and 65534"
+            );
+            if let Some(overrides) = &entry.tauri {
+                let overrides = overrides
+                    .as_object()
+                    .context("tauri overrides must be an object")?;
+                for (key, value) in overrides {
+                    ensure!(
+                        matches!(key.as_str(), "app" | "bundle" | "plugins") && value.is_object(),
+                        "Unsupported native override {slug}.tauri.{key}"
+                    );
+                }
                 ensure!(
-                    matches!(key.as_str(), "app" | "bundle" | "plugins") && value.is_object(),
-                    "Unsupported native override {slug}.tauri.{key}"
+                    overrides
+                        .get("bundle")
+                        .and_then(|bundle| bundle.get("icon"))
+                        .is_none(),
+                    "Set the icon in {slug} deno.json native.icon instead of tauri.bundle.icon"
                 );
             }
+            let directory = dunce::canonicalize(&path)?;
             ensure!(
-                overrides
-                    .get("bundle")
-                    .and_then(|bundle| bundle.get("icon"))
-                    .is_none(),
-                "Set the icon in {slug} deno.json native.icon instead of tauri.bundle.icon"
+                directory != real_apps && directory.starts_with(&real_apps),
+                "App directory escapes {}",
+                apps.display()
+            );
+            ensure!(
+                entries.insert(slug.clone(), (directory, entry)).is_none(),
+                "Duplicate native app name: {slug}"
             );
         }
-        let directory = dunce::canonicalize(&path)?;
-        ensure!(
-            directory != real_apps && directory.starts_with(&real_apps),
-            "App directory escapes {}",
-            apps.display()
-        );
-        ensure!(
-            entries.insert(slug.clone(), (directory, entry)).is_none(),
-            "Duplicate native app name: {slug}"
-        );
     }
     Ok(entries)
 }
@@ -292,17 +366,22 @@ fn storage_directory(
 impl App {
     pub fn open(root: PathBuf, slug: String) -> Result<Self> {
         ensure!(valid_slug(&slug), "Invalid native app name: {slug}");
+        let deploy = load_product_deploy(&root)?;
+        let product_host = deploy
+            .as_ref()
+            .map_or_else(|| String::from("gwa"), |d| d.host.clone());
         let (directory, entry) = registry(&root)?
             .remove(&slug)
             .with_context(|| format!("Unknown native app {slug}. Run list to see enabled apps"))?;
         let metadata: Metadata = read_json(&directory.join("deno.json"))?;
         // Release layout, shared with config/app.config.ts `outputDir`:
-        // build/<app>/<version>/{spa/,<app>.<kind>}, one folder per version.
+        // build/<app>/<version>/{spa/,webview/,<app>.<kind>}, one folder per version.
         let output = root
             .join("build")
             .join(&slug)
             .join(metadata.version.to_string());
         let dist = output.join(artifact_name(&slug, Kind::Spa));
+        let webview_dist = output.join("webview");
         let project = storage_directory(
             &root,
             &slug,
@@ -325,9 +404,12 @@ impl App {
             workspace: workspace(&root),
             root,
             slug,
+            product_host,
+            deploy,
             entry,
             directory,
             dist,
+            webview_dist,
             output,
             project,
             host,
@@ -355,7 +437,15 @@ impl App {
     }
 
     pub fn package(&self) -> String {
-        format!("gwa-{}", self.slug)
+        format!("{}-{}", self.product_host, self.slug)
+    }
+
+    pub fn frontend_dist(&self) -> &Path {
+        if self.webview_dist.join("index.html").is_file() {
+            &self.webview_dist
+        } else {
+            &self.dist
+        }
     }
 
     pub fn executable_name(&self) -> String {
@@ -432,6 +522,33 @@ impl App {
                 "bundle": { "icon": ["icons/icon.png"] },
             }),
         );
+        if let Some(deploy) = &self.deploy
+            && self
+                .entry
+                .tauri
+                .as_ref()
+                .and_then(|v| v.pointer("/app/security/csp"))
+                .is_none()
+            && let Some(csp) = config
+                .pointer("/app/security/csp")
+                .and_then(Value::as_str)
+                .map(str::to_owned)
+        {
+            let https_origin = format!("https://{}.{}", deploy.host, deploy.domain);
+            let wss_origin = format!("wss://{}.{}", deploy.host, deploy.domain);
+            if !csp.contains(&https_origin) {
+                let updated = csp
+                    .replace(
+                        "img-src 'self' data: blob:",
+                        &format!("img-src 'self' data: blob: {https_origin}"),
+                    )
+                    .replace(
+                        "connect-src 'self'",
+                        &format!("connect-src 'self' {https_origin} {wss_origin}"),
+                    );
+                config["app"]["security"]["csp"] = Value::String(updated);
+            }
+        }
         if let Some(windows) = config
             .pointer_mut("/app/windows")
             .and_then(Value::as_array_mut)
@@ -540,8 +657,10 @@ impl App {
 
     pub fn verify_dist(&self) -> Result<()> {
         ensure!(
-            self.dist.join("index.html").is_file(),
-            "Frontend build must produce {} (see outputDir in config/app.config.ts)",
+            self.webview_dist.join("index.html").is_file()
+                || self.dist.join("index.html").is_file(),
+            "Frontend build must produce {} or {} (see outputDir in config/app.config.ts)",
+            self.webview_dist.join("index.html").display(),
             self.dist.join("index.html").display()
         );
         Ok(())
@@ -570,6 +689,8 @@ fn merge(base: &mut Value, patch: Value) {
 fn artifact_name(slug: &str, kind: Kind) -> String {
     match (kind, kind.extension()) {
         (Kind::Spa, _) => "spa".into(),
+        (Kind::AndroidRelease, _) => format!("{slug}-release.apk"),
+        (Kind::AndroidReleaseUnsigned, _) => format!("{slug}-release-unsigned.apk"),
         (_, "") => slug.into(),
         (_, extension) => format!("{slug}.{extension}"),
     }

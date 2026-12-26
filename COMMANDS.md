@@ -12,12 +12,12 @@
 | Command | What it does |
 | --- | --- |
 | `gwa create <name>` | Scaffolds a whole GWA project. `-d` / `--destination` chooses the parent directory, and `-y` / `--yes` skips confirmation. Database options are `--db-name`, `--db-admin`, and `--db-password`. |
-| `gwa new-app <name>` | Copies `src/apps/svelte` into `src/apps/<name>`, updates the app metadata and logo, then runs Deno setup and SvelteKit sync. This command is implemented in Python. |
+| `gwa new-app <name>` | Copies `src/client/web/src/apps/svelte` into `src/client/web/src/apps/<name>`, updates the app metadata and logo, then runs Deno setup and SvelteKit sync. This command is implemented in Python. |
 | `gwa native <command>` | Forwards the command and its options to the `gwa-native` executable on your `PATH` and returns its exit status. |
 | `gwa --help` | Shows the commands. Each command also has its own `--help`. |
 | `gwa --version` or `gwa -v` | Shows the Python runtime, CLI package, and Rust engine versions. |
 
-For `new-app`, use `--description` for the manifest description, `--host` for the deployment subdomain, or `--local` to leave `src/deploy.toml` untouched. Use `--project-dir` to point at a web client from elsewhere. For `create`, the `--server/--no-server`, `--frontend/--no-frontend`, and `--tauri/--no-tauri` switches still refer to older template paths in the engine. [Command registration](src/gwa/cli/commands.py#L13) · [App scaffolding](src/gwa/cli/new_app.py#L128) · [Component rules](src/engine/plan.rs#L74)
+For `new-app`, use `--description` for the manifest description, `--port` for the development port, or `--local` to leave `src/client/deploy.toml` untouched. Use `--project-dir` to point at a web client from elsewhere. For `create`, the `--server/--no-server`, `--frontend/--no-frontend`, and `--tauri/--no-tauri` switches still refer to older template paths in the engine. [Command registration](src/gwa/cli/commands.py#L13) · [App scaffolding](src/gwa/cli/new_app.py#L128) · [Component rules](src/engine/plan.rs#L74)
 
 ## Every `gwa native` command
 

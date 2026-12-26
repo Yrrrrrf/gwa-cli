@@ -14,8 +14,11 @@ class NewAppTest(unittest.TestCase):
     def setUp(self):
         temp = TemporaryDirectory()
         self.addCleanup(temp.cleanup)
+        planner = patch("gwa.cli.new_app.plan_port", return_value=5175)
+        self.plan_port = planner.start()
+        self.addCleanup(planner.stop)
         self.root = Path(temp.name).resolve()
-        self.workspace = self.root / "src"
+        self.workspace = self.root / "src/client/web/src"
         self.base = self.workspace / "apps/svelte"
         assets = self.base / "src/lib/assets"
         assets.mkdir(parents=True)
@@ -29,12 +32,12 @@ class NewAppTest(unittest.TestCase):
             encoding="utf-8",
         )
         (self.workspace / "deno.json").write_text("{}", encoding="utf-8")
-        self.deploy = self.workspace / "deploy.toml"
-        self.original_deploy = (
-            'domain = "example.com"\n'
-            '[api]\nhost = "gwa-api"\ndev = "http://localhost:8080"\n'
-            '[apps]\nsvelte = "gwa" # preserve this\n'
+        (self.root / "src/deploy.toml").write_text(
+            'domain = "example.com"\nhost = "gwa"\n[dev]\nhttp = 5174\n',
+            encoding="utf-8",
         )
+        self.deploy = self.root / "src/client/deploy.toml"
+        self.original_deploy = "[apps]\nsvelte = 5173 # preserve this\n"
         self.deploy.write_text(self.original_deploy, encoding="utf-8")
 
     @patch("gwa.cli.new_app.subprocess.run")
@@ -59,25 +62,40 @@ class NewAppTest(unittest.TestCase):
             'src="/notes-2.svg"', (app / "src/app.html").read_text(encoding="utf-8")
         )
         deployment = self.deploy.read_text(encoding="utf-8")
-        self.assertIn('svelte = "gwa" # preserve this', deployment)
-        self.assertEqual(tomlkit.parse(deployment)["apps"]["notes-2"], "gwa-notes-2")
+        self.assertIn('svelte = 5173 # preserve this', deployment)
+        self.assertEqual(tomlkit.parse(deployment)["apps"]["notes-2"], 5175)
         self.assertEqual(
-            [call.kwargs["cwd"] for call in run.call_args_list], [self.workspace, app]
+            [call.kwargs["cwd"] for call in run.call_args_list], [self.workspace, self.workspace, app]
         )
 
     @patch("gwa.cli.new_app.subprocess.run")
-    def test_local_and_duplicate_host_do_not_edit_deploy(self, run):
+    def test_local_and_duplicate_port_do_not_edit_deploy(self, run):
         scaffold(self.workspace, "local", None, None, True)
-        with self.assertRaisesRegex(ValueError, "already taken"):
-            scaffold(self.workspace, "duplicate", None, "gwa", False)
+        self.assertTrue((self.workspace / "drafts/local/deno.json").is_file())
+        self.plan_port.side_effect = ValueError("unavailable")
+        with self.assertRaisesRegex(ValueError, "unavailable"):
+            scaffold(self.workspace, "duplicate", None, 5173, False)
         self.assertEqual(self.deploy.read_text(encoding="utf-8"), self.original_deploy)
         self.assertFalse((self.workspace / "apps/duplicate").exists())
-        self.assertEqual(run.call_count, 2)
+        self.assertEqual(run.call_count, 3)
 
     @patch("gwa.cli.new_app.subprocess.run")
     def test_failed_sync_rolls_back_new_app(self, run):
-        run.side_effect = [None, subprocess.CalledProcessError(17, ["deno", "sync"])]
+        run.side_effect = [None, None, subprocess.CalledProcessError(17, ["deno", "sync"])]
         with self.assertRaises(subprocess.CalledProcessError):
-            scaffold(self.workspace, "failed", None, "custom", False)
+            scaffold(self.workspace, "failed", None, 5252, False)
         self.assertEqual(self.deploy.read_text(encoding="utf-8"), self.original_deploy)
         self.assertFalse((self.workspace / "apps/failed").exists())
+
+    @patch("gwa.cli.new_app.subprocess.run")
+    def test_translations_compile_before_sync(self, run):
+        for name, local in (("draft-notes", True), ("notes", False)):
+            run.reset_mock()
+            scaffold(self.workspace, name, None, None, local)
+            commands = [" ".join(call.args[0]) for call in run.call_args_list]
+            self.assertIn("paraglide-js compile", commands[1])
+            self.assertIn("svelte-kit sync", commands[2])
+
+
+if __name__ == "__main__":
+    unittest.main()

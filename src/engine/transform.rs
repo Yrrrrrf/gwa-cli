@@ -1,4 +1,4 @@
-//! Transformation executor module - applies the transformation plan to files
+//! Transformation executor module — applies structured manifest updates and placeholder substitutions.
 
 use super::{
     EngineError,
@@ -6,6 +6,41 @@ use super::{
 };
 use std::fs;
 use std::path::Path;
+
+fn replace_toml_string_key(source: &str, key: &str, new_value: &str) -> String {
+    let mut lines = Vec::new();
+    let mut replaced = false;
+    for line in source.lines() {
+        let trimmed = line.trim_start();
+        if !replaced
+            && let Some(rest) = trimmed.strip_prefix(key)
+            && rest.trim_start().starts_with('=')
+        {
+            let comment = line.find('#').map(|idx| &line[idx..]).unwrap_or("");
+            if comment.is_empty() {
+                lines.push(format!("{key} = \"{new_value}\""));
+            } else {
+                lines.push(format!("{key} = \"{new_value}\" {comment}"));
+            }
+            replaced = true;
+        } else {
+            lines.push(line.to_owned());
+        }
+    }
+    let mut out = lines.join("\n");
+    if source.ends_with('\n') {
+        out.push('\n');
+    }
+    out
+}
+
+fn valid_db_ident(name: &str) -> bool {
+    let mut chars = name.chars();
+    chars
+        .next()
+        .is_some_and(|first| first.is_ascii_alphabetic() || first == '_')
+        && chars.all(|ch| ch.is_ascii_alphanumeric() || ch == '_')
+}
 
 pub fn execute(plan: &TransformationPlan, temp_dir: &Path) -> Result<(), EngineError> {
     for action in &plan.actions {
@@ -20,7 +55,6 @@ pub fn execute(plan: &TransformationPlan, temp_dir: &Path) -> Result<(), EngineE
                                 path, e
                             ))
                         })?;
-                        println!("🗑️  Deleted directory: {}", path.display());
                     } else {
                         fs::remove_file(&full_path).map_err(|e| {
                             EngineError::FileSystem(format!(
@@ -28,7 +62,6 @@ pub fn execute(plan: &TransformationPlan, temp_dir: &Path) -> Result<(), EngineE
                                 path, e
                             ))
                         })?;
-                        println!("🗑️  Deleted file: {}", path.display());
                     }
                 }
             }
@@ -42,35 +75,47 @@ pub fn execute(plan: &TransformationPlan, temp_dir: &Path) -> Result<(), EngineE
                             from, to, e
                         ))
                     })?;
-                    println!("🔄 Renamed: {} -> {}", from.display(), to.display());
+                }
+            }
+            Action::ConfigureManifest { host, db_name } => {
+                edit_file(&temp_dir.join("src/deploy.toml"), |text| {
+                    replace_toml_string_key(text, "host", host)
+                })?;
+                if let Some(db) = db_name.as_deref().filter(|s| valid_db_ident(s)) {
+                    edit_file(&temp_dir.join("src/server/server.toml"), |text| {
+                        // Only inside [database]: other tables may have a `name` too.
+                        let Some(at) = text.find("[database]") else {
+                            return text.to_owned();
+                        };
+                        let (before, table) = text.split_at(at);
+                        format!("{before}{}", replace_toml_string_key(table, "name", db))
+                    })?;
                 }
             }
             Action::ApplyTemplate { path, context } => {
                 let full_path = temp_dir.join(path);
-                if full_path.exists() && full_path.is_file() {
-                    let mut content = fs::read_to_string(&full_path).map_err(|e| {
+                if full_path.is_file() {
+                    let content = fs::read_to_string(&full_path).map_err(|e| {
                         EngineError::FileSystem(format!(
                             "Failed to read file {:?} for templating: {}",
                             path, e
                         ))
                     })?;
-
-                    // Apply template replacements using the context
-                    content = apply_template_replacements(&content, context);
-
-                    fs::write(&full_path, content).map_err(|e| {
+                    let processed = apply_template_replacements(&content, context);
+                    fs::write(&full_path, processed).map_err(|e| {
                         EngineError::FileSystem(format!(
                             "Failed to write templated content to {:?}: {}",
                             path, e
                         ))
                     })?;
-                    println!("📝 Applied template: {}", path.display());
                 }
             }
-            Action::CreateFile { path, content, context } => {
+            Action::CreateFile {
+                path,
+                content,
+                context,
+            } => {
                 let full_path = temp_dir.join(path);
-                
-                // Create parent directories if they don't exist
                 if let Some(parent) = full_path.parent() {
                     fs::create_dir_all(parent).map_err(|e| {
                         EngineError::FileSystem(format!(
@@ -79,64 +124,56 @@ pub fn execute(plan: &TransformationPlan, temp_dir: &Path) -> Result<(), EngineE
                         ))
                     })?;
                 }
-
-                // Apply template replacements to the content
-                let processed_content = apply_template_replacements(&content, context);
-
-                fs::write(&full_path, processed_content).map_err(|e| {
+                let processed = apply_template_replacements(content, context);
+                fs::write(&full_path, processed).map_err(|e| {
                     EngineError::FileSystem(format!(
                         "Failed to write content to {:?}: {}",
                         path, e
                     ))
                 })?;
-                println!("📄 Created file: {}", path.display());
             }
         }
     }
     Ok(())
 }
 
+fn edit_file(path: &Path, change: impl Fn(&str) -> String) -> Result<(), EngineError> {
+    if !path.is_file() {
+        return Ok(());
+    }
+    let failed = |e: std::io::Error| EngineError::FileSystem(format!("Failed to edit {path:?}: {e}"));
+    let text = fs::read_to_string(path).map_err(failed)?;
+    fs::write(path, change(&text)).map_err(failed)
+}
+
+/// Replaces explicit `{{...}}` placeholders and `"General Web App"` ONLY—never raw `"gwa"`,
+/// which would corrupt `#gwa-app`, `defineGWA`, `gwa_project`, and `@sdk/core` `gwa()`.
 fn apply_template_replacements(content: &str, context: &TemplateContext) -> String {
     let mut result = content.to_string();
 
-    // Replace project-specific placeholders
     result = result.replace("{{project_name}}", &context.project_name);
     result = result.replace("General Web App", &context.project_name);
-    result = result.replace("gwa", &context.project_name);
-
-    // Replace author information
     result = result.replace("{{author_name}}", &context.author_name);
     result = result.replace("{{author_email}}", &context.author_email);
-
-    // Replace app identifier
     result = result.replace("{{app_identifier}}", &context.app_identifier);
 
-    // Replace database information if available
     if let Some(ref db_name) = context.db_name {
         result = result.replace("{{db_name}}", db_name);
     }
-
     if let Some(ref db_owner_admin) = context.db_owner_admin {
         result = result.replace("{{db_owner_admin}}", db_owner_admin);
     }
-
     if let Some(ref db_owner_pword) = context.db_owner_pword {
         result = result.replace("{{db_owner_pword}}", db_owner_pword);
     }
-
-    // Replace package name
     result = result.replace("{{deno_package_name}}", &context.deno_package_name);
 
-    // Conditional replacements based on included components
     if !context.include_server {
-        // Remove server-specific sections (using comment markers)
         result = remove_conditional_section(&result, "SERVER_BEGIN", "SERVER_END");
     }
-
     if !context.include_frontend {
         result = remove_conditional_section(&result, "FRONTEND_BEGIN", "FRONTEND_END");
     }
-
     if !context.include_tauri_desktop {
         result = remove_conditional_section(&result, "TAURI_BEGIN", "TAURI_END");
     }
@@ -149,40 +186,35 @@ fn remove_conditional_section(content: &str, start_marker: &str, end_marker: &st
     let end_tag = format!("<!-- {} -->", end_marker);
 
     let mut result = content.to_string();
-
     while let Some(start_pos) = result.find(&start_tag) {
-        if let Some(end_pos) = result.find(&end_tag) {
-            if end_pos > start_pos {
-                let end_marker_end = end_pos + end_tag.len();
-                result = format!("{}{}", &result[..start_pos], &result[end_marker_end..]);
-                continue; // Check for more sections after removing one
-            }
+        if let Some(end_pos) = result.find(&end_tag)
+            && end_pos > start_pos
+        {
+            let end_marker_end = end_pos + end_tag.len();
+            result = format!("{}{}", &result[..start_pos], &result[end_marker_end..]);
+            continue;
         }
-        break; // No matching end tag found, stop processing
+        break;
     }
-
     result
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
     use tempfile::tempdir;
 
     #[test]
-    fn test_transformation_execution() {
-        // Arrange: Create a temporary directory with mock files
+    fn test_transformation_execution_preserves_gwa_symbols() {
         let dir = tempdir().unwrap();
         fs::write(
             dir.path().join("README.md"),
-            "Project: General Web App\nAuthor: {{author_name}}",
+            "Project: General Web App\nAuthor: {{author_name}}\nHost: #gwa-app",
         )
         .unwrap();
         fs::create_dir(dir.path().join(".github")).unwrap();
         fs::write(dir.path().join(".github/issue.md"), "bug report").unwrap();
 
-        // Arrange: Create a plan
         let mut plan = TransformationPlan::default();
         plan.actions
             .push(Action::Delete(std::path::PathBuf::from(".github")));
@@ -203,23 +235,17 @@ mod tests {
             },
         });
 
-        // Act: Execute the transformation
         execute(&plan, dir.path()).unwrap();
 
-        // Assert: Check the results
-        // 1. Directory should be deleted
         assert!(!dir.path().join(".github").exists());
-
-        // 2. File content should be updated
         let readme_content = fs::read_to_string(dir.path().join("README.md")).unwrap();
         assert!(readme_content.contains("My New Cool App"));
-        assert!(!readme_content.contains("General Web App"));
+        assert!(readme_content.contains("#gwa-app"));
         assert!(readme_content.contains("Test User"));
     }
 
     #[test]
     fn test_conditional_removal() {
-        // Test that conditional sections are properly removed
         let content =
             "Line 1\n<!-- SERVER_BEGIN -->\nServer code\n<!-- SERVER_END -->\nLine 2".to_string();
         let result = remove_conditional_section(&content, "SERVER_BEGIN", "SERVER_END");

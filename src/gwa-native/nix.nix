@@ -143,7 +143,7 @@ let
           [ "$root" != / ] || { echo "Run this inside the GWA web client" >&2; exit 1; }
           root="$(dirname "$root")"
         done
-        if [ "$(basename "$root")" = src ] && [ -f "$root/deploy.toml" ]; then
+        if [ "$(basename "$root")" = src ] && [ -d "$root/apps" ]; then
           root="$(dirname "$root")"
         fi
         cd "$root"

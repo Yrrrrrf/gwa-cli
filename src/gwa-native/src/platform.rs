@@ -343,15 +343,28 @@ pub fn built_artifacts(app: &App, target: Target, profile: &str) -> Result<Vec<A
             }
             found
         }
-        Target::Android => vec![(
-            Kind::Android,
-            files::one_artifact(
+        Target::Android => {
+            let apk = files::one_artifact(
                 &app.host
                     .join("gen/android/app/build/outputs/apk/universal")
                     .join(profile),
                 "apk",
-            )?,
-        )],
+            )?;
+            let kind = if profile == "release" {
+                let is_unsigned = apk
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(|n| n.ends_with("-unsigned.apk"));
+                if is_unsigned {
+                    Kind::AndroidReleaseUnsigned
+                } else {
+                    Kind::AndroidRelease
+                }
+            } else {
+                Kind::Android
+            };
+            vec![(kind, apk)]
+        }
         Target::Ios => vec![(
             Kind::Ios,
             files::one_artifact(&app.host.join("gen/apple/build/arm64"), "ipa")?,
@@ -395,7 +408,10 @@ pub fn frontend(app: &App, build: bool) -> Result<()> {
                     .unwrap_or_else(|| "127.0.0.1".into()),
             );
     }
-    process::run(command.current_dir(&app.directory))
+    command
+        .env("GWA_NATIVE", "1")
+        .current_dir(&app.directory);
+    process::run(&mut command)
 }
 
 pub fn migrate_callbacks(project: &Path, targets: &[Target]) -> Result<()> {

@@ -76,7 +76,6 @@ fn src_workspace_keeps_builds_at_the_client_root() -> Result<()> {
     let temp = TempDir::new()?;
     let root = dunce::canonicalize(temp.path())?;
     write(&root, "src/deno.json", "{}")?;
-    write(&root, "src/deploy.toml", "")?;
     write(
         &root,
         "src/apps/notes-2/deno.json",
@@ -294,5 +293,86 @@ fn newer_tauri_nests_the_gradle_build_task_under_the_package() -> Result<()> {
     // A second run (already migrated) is not mistaken for a missing task.
     platform::migrate_callbacks(project, &[platform::Target::Android])?;
     assert_eq!(fs::read_to_string(project.join(nested))?, task);
+    Ok(())
+}
+
+#[test]
+fn deploy_toml_derives_identity_csp_drafts_webview_and_release_apk_variants() -> Result<()> {
+    let temp = TempDir::new()?;
+    let project_root = dunce::canonicalize(temp.path())?;
+    write(
+        &project_root,
+        "src/deploy.toml",
+        "host = \"open-shop\"\ndomain = \"acme.example\"\n",
+    )?;
+    write(
+        &project_root,
+        "src/client/deploy.toml",
+        "[apps]\nstore = 5173\n",
+    )?;
+    let client_root = project_root.join("src/client/web");
+    write(&client_root, "src/deno.json", "{}")?;
+    write(
+        &client_root,
+        "src/apps/store/deno.json",
+        r#"{"name":"@apps/store","version":"0.2.0"}"#,
+    )?;
+    write(&client_root, "src/apps/store/icon.svg", "<svg/>")?;
+    // Local unregistered draft (`gwa new-app scratch --local`):
+    write(
+        &client_root,
+        "src/drafts/scratch/deno.json",
+        r#"{"name":"@apps/scratch","version":"0.0.1"}"#,
+    )?;
+
+    let entries = project::registry(&client_root)?;
+    assert!(entries.contains_key("store"));
+    assert!(entries.contains_key("scratch"));
+
+    let mut app = App::open(client_root.clone(), "store".into())?;
+    app.project = temp.path().join("state");
+    app.host = app.project.join("src-tauri");
+    app.frontend = app.project.join("frontend");
+    app.cache = temp.path().join("cache");
+
+    assert_eq!(app.entry.identifier, "example.acme.open_shop.store");
+    assert_eq!(app.package(), "open-shop-store");
+    let config = app.config()?;
+    let csp = config["app"]["security"]["csp"].as_str().unwrap();
+    assert!(csp.contains("https://open-shop.acme.example"));
+    assert!(csp.contains("wss://open-shop.acme.example"));
+
+    // When both `spa/` and `webview/` exist, `prepare_frontend` packages `webview/` (root base).
+    write(&app.dist, "index.html", "<p>web spa</p>")?;
+    write(&app.webview_dist, "index.html", "<p>root webview</p>")?;
+    files::prepare_frontend(&app, None::<fn() -> Result<()>>)?;
+    assert_eq!(
+        fs::read_to_string(app.frontend.join("index.html"))?,
+        "<p>root webview</p>"
+    );
+
+    // Release unsigned and debug APKs coexist without overwriting each other.
+    write(
+        &app.host,
+        "gen/android/app/build/outputs/apk/universal/debug/app-debug.apk",
+        "debug-apk",
+    )?;
+    write(
+        &app.host,
+        "gen/android/app/build/outputs/apk/universal/release/app-release-unsigned.apk",
+        "unsigned-release-apk",
+    )?;
+    let debug_built = platform::built_artifacts(&app, platform::Target::Android, "debug")?;
+    let release_built = platform::built_artifacts(&app, platform::Target::Android, "release")?;
+    files::publish(&app, &debug_built)?;
+    files::publish(&app, &release_built)?;
+    assert_eq!(
+        fs::read_to_string(app.output.join("store.apk"))?,
+        "debug-apk"
+    );
+    assert_eq!(
+        fs::read_to_string(app.output.join("store-release-unsigned.apk"))?,
+        "unsigned-release-apk"
+    );
     Ok(())
 }

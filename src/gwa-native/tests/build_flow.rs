@@ -26,7 +26,6 @@ impl Fixture {
         fs::create_dir_all(&tools)?;
         fs::create_dir_all(&cache)?;
         fs::write(root.join("src/deno.json"), "{}")?;
-        fs::write(root.join("src/deploy.toml"), "")?;
         fs::write(
             root.join("src/apps/minimal/deno.json"),
             r#"{"version":"0.0.1"}"#,

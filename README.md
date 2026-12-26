@@ -95,7 +95,7 @@ Install the companion executable from this checkout with `cargo install --locked
 
 ## Add a web app
 
-Run `gwa new-app notes` from the GWA web client, or supply `--project-dir /path/to/client`. The command copies `src/apps/svelte` into `src/apps/notes` and initializes the app with Deno. Use `--description` to set its manifest description, `--host` to choose a deployment subdomain label, or `--local` to leave it out of `src/deploy.toml`.
+Run `gwa new-app notes` from the GWA web client, or supply `--project-dir /path/to/client`. The command copies `src/client/web/src/apps/svelte` into `src/client/web/src/apps/notes` and initializes the app with Deno. Use `--description` to set its manifest description, `--port` to choose a development port, or `--local` to leave it out of `src/client/deploy.toml`.
 
 ## 📄 License
 

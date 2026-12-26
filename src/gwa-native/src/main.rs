@@ -211,8 +211,10 @@ fn build(app: App, args: Build, cycle: bool) -> Result<()> {
         )?;
     }
     app.materialize()?;
+    let needs_webview_build =
+        !cycle || app.workspace.join("config/app.config.ts").is_file();
     let frontend = || platform::frontend(&app, true);
-    files::prepare_frontend(&app, (!cycle).then_some(frontend))?;
+    files::prepare_frontend(&app, needs_webview_build.then_some(frontend))?;
     platform::migrate_callbacks(&app.project, targets)?;
     for &target in targets {
         platform::initialize(&app, target, arch, false)?;
