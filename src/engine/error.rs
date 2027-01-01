@@ -9,9 +9,6 @@ pub enum EngineError {
     #[error("IO error: {0}")]
     Io(#[from] std::io::Error),
 
-    #[error("Git operation failed: {0}")]
-    Git(#[from] git2::Error),
-
     // #[error("Template processing error: {0}")]
     // Template(String),
     #[error("File system operation failed: {0}")]
